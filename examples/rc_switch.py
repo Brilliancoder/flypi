@@ -54,9 +54,7 @@ def main() -> None:
         default=flypi.DEFAULT_ADDRESS,
         help=f"MAVLink connection string (default: {flypi.DEFAULT_ADDRESS})",
     )
-    parser.add_argument(
-        "--channel", type=int, default=7, help="RC channel to watch (default: 7)"
-    )
+    parser.add_argument("--channel", type=int, default=7, help="RC channel to watch (default: 7)")
     parser.add_argument(
         "--threshold",
         type=int,
@@ -77,7 +75,7 @@ def main() -> None:
         # Callback: read the value and queue the edge, nothing more.
         # No flypi command may be called from here.
         value = getattr(msg, field, 0)
-        if value == 0:  # 0 means the channel is not being reported
+        if not 800 <= value <= 2200:  # 0 or 65535 (UINT16_MAX): channel not reported or unused
             return
         edge = watcher.update(value)
         if edge is not None:
@@ -90,13 +88,22 @@ def main() -> None:
             f"threshold {args.threshold} us; Ctrl+C to stop)"
         )
         try:
-            while True:
-                is_up, value = events.get()
+            while drone.is_connected:
+                try:
+                    # A timeout keeps Ctrl+C working on Windows and lets us notice a lost link.
+                    is_up, value = events.get(timeout=0.5)
+                except queue.Empty:
+                    continue
                 if is_up:
                     print(f"Switch up ({value} us): switching to LOITER")
-                    drone.set_mode("LOITER")
+                    try:
+                        drone.set_mode("LOITER")
+                    except flypi.FlypiError as exc:
+                        print(f"  Could not switch to LOITER: {exc}")
                 else:
                     print(f"Switch down ({value} us)")
+            else:
+                print("Connection to the vehicle lost.")
         except KeyboardInterrupt:
             pass
         finally:
